@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Éditeur de Schémas Mindustry</title>
+  <!-- Tailwind CSS pour un design moderne et responsive -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Police Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <!-- Librairie Pako (Zlib) valide pour l'encodage/décodage binaire MSCH -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            mindustry: {
+              accent: '#ffd37f',
+              accentHover: '#ffdf9e',
+              panel: '#1e1e24',
+              bg: '#121216',
+              border: '#32323c'
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-mindustry-bg text-zinc-100 font-sans min-h-screen flex flex-col overflow-x-hidden select-none">
+
+  <!-- En-tête & Barre d'outils principale -->
+  <header class="bg-mindustry-panel border-b border-mindustry-border px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md z-20">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-lg bg-mindustry-accent/15 border border-mindustry-accent/40 flex items-center justify-center text-mindustry-accent font-bold text-lg">
+        M
+      </div>
+      <div>
+        <h1 class="text-base sm:text-lg font-bold text-mindustry-accent leading-tight">Éditeur de Schémas Mindustry</h1>
+        <p class="text-xs text-zinc-400 hidden sm:block">Générateur &amp; importateur natif <code class="font-mono text-zinc-300">bXNjaA...</code></p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <input
+        type="text"
+        id="schemName"
+        value="Usine Fours à Verre"
+        placeholder="Nom du schéma"
+        class="bg-mindustry-bg border border-mindustry-border rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-mindustry-accent w-40 sm:w-48"
+      />
+      <button
+        id="rotateBtn"
+        title="Raccourci : Touche R"
+        class="bg-zinc-800 hover:bg-zinc-700 border border-mindustry-border hover:border-mindustry-accent text-zinc-100 px-3 py-2 rounded-lg text-sm font-medium transition flex items-center gap-1.5"
+      >
+        <span>Rotation :</span>
+        <span id="rotLabel" class="text-mindustry-accent font-bold">→</span>
+      </button>
+      <button
+        id="presetBtn"
+        title="Charger un exemple de ligne de Fours à Verre"
+        class="bg-zinc-800 hover:bg-zinc-700 border border-mindustry-border hover:border-mindustry-accent text-zinc-200 px-3 py-2 rounded-lg text-sm font-medium transition"
+      >
+        Modèle Verre
+      </button>
+      <button
+        id="undoBtn"
+        title="Annuler (Ctrl+Z)"
+        class="bg-zinc-800 hover:bg-zinc-700 border border-mindustry-border text-zinc-200 px-3 py-2 rounded-lg text-sm font-medium transition"
+      >
+        Annuler
+      </button>
+      <button
+        id="clearBtn"
+        class="bg-red-950/60 hover:bg-red-900/70 border border-red-800/60 text-red-200 px-3 py-2 rounded-lg text-sm font-medium transition"
+      >
+        Effacer
+      </button>
+      <button
+        id="exportBtn"
+        class="bg-mindustry-accent hover:bg-mindustry-accentHover text-zinc-950 font-bold px-4 py-2 rounded-lg text-sm shadow transition"
+      >
+        Générer le code
+      </button>
+    </div>
+  </header>
+
+  <!-- Zone principale : Palette latérale + Grille Canvas -->
+  <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+    <!-- Palette des blocs -->
+    <aside class="w-full lg:w-72 bg-mindustry-panel border-b lg:border-b-0 lg:border-r border-mindustry-border p-3 flex flex-col gap-3 max-h-56 lg:max-h-none overflow-y-auto shrink-0">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Blocs disponibles</h2>
+        <div class="flex items-center gap-1">
+          <button id="toolPlaceBtn" class="px-2 py-1 rounded-md text-xs font-semibold bg-mindustry-accent text-zinc-950">Poser</button>
+          <button id="toolConfigBtn" class="px-2 py-1 rounded-md text-xs font-semibold bg-zinc-800 text-zinc-300 border border-mindustry-border" title="Cliquer sur un Trieur ou Déchargeur posé pour lui appliquer la ressource choisie">Config</button>
+          <button id="toolEraseBtn" class="px-2 py-1 rounded-md text-xs font-semibold bg-zinc-800 text-zinc-300 border border-mindustry-border">Gomme</button>
+        </div>
+      </div>
+
+      <!-- Sélecteur de ressource pour Trieurs & Déchargeurs -->
+      <div id="itemConfigPanel" class="bg-mindustry-bg/80 border border-mindustry-border rounded-lg p-2.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-mindustry-accent">Filtre Trieur / Déchargeur</span>
+          <span id="selectedItemName" class="text-[11px] font-medium text-zinc-300">Sable</span>
+        </div>
+        <div id="itemPickerGrid" class="grid grid-cols-6 gap-1"></div>
+      </div>
+
+      <!-- Liste des blocs injectée par JS -->
+      <div id="paletteList" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5"></div>
+
+      <!-- Aide raccourcis -->
+      <div class="hidden lg:block mt-auto pt-3 border-t border-mindustry-border text-xs text-zinc-400 space-y-1">
+        <p><strong class="text-zinc-200">Clic gauche / Glisser</strong> : Poser un bloc</p>
+        <p><strong class="text-zinc-200">Mode Config</strong> : Appliquer le filtre sur un bloc</p>
+        <p><strong class="text-zinc-200">Clic droit</strong> : Supprimer un bloc</p>
+        <p><strong class="text-zinc-200">Touche R</strong> : Pivoter le bloc</p>
+        <p><strong class="text-zinc-200">Ctrl + Z</strong> : Annuler</p>
+      </div>
+    </aside>
+
+    <!-- Espace de travail (Grille) -->
+    <section class="flex-1 flex flex-col items-center justify-center p-3 sm:p-6 overflow-auto relative bg-[radial-gradient(#272730_1px,transparent_1px)] [background-size:20px_20px]">
+      <!-- Barre d'info flottante -->
+      <div class="mb-3 flex flex-wrap items-center justify-center gap-3 text-xs text-zinc-400 bg-mindustry-panel/90 border border-mindustry-border px-4 py-1.5 rounded-full shadow">
+        <span>Grille : <strong class="text-zinc-200">20 × 20</strong></span>
+        <span class="text-zinc-600">•</span>
+        <span>Blocs posés : <strong id="blockCount" class="text-mindustry-accent">0</strong></span>
+        <span class="text-zinc-600">•</span>
+        <span>Curseur : <strong id="cursorCoords" class="font-mono text-zinc-200">-- , --</strong></span>
+        <span class="text-zinc-600">•</span>
+        <span id="spriteStatus" class="text-zinc-400">Sprites : chargement…</span>
+      </div>
+
+      <!-- Conteneur Canvas responsive -->
+      <div id="canvasWrapper" class="w-full max-w-[640px] aspect-square flex items-center justify-center">
+        <canvas
+          id="gridCanvas"
+          class="w-full h-full rounded-xl border-2 border-mindustry-border bg-[#0e0e12] shadow-2xl cursor-crosshair touch-none"
+        ></canvas>
+      </div>
+    </section>
+  </main>
+
+  <!-- Pied de page : Exportation & Importation bXNjaA... -->
+  <footer class="bg-mindustry-panel border-t border-mindustry-border p-3 sm:px-5 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center z-20">
+    <div class="flex-1 flex items-center gap-2">
+      <input
+        type="text"
+        id="output"
+        placeholder="Code bXNjaA... (généré ici, ou collez un code existant puis cliquez sur Importer)"
+        class="flex-1 bg-mindustry-bg border border-mindustry-border rounded-lg px-3 py-2.5 font-mono text-xs sm:text-sm text-zinc-200 focus:outline-none focus:border-mindustry-accent"
+      />
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <button
+        id="importBtn"
+        class="flex-1 sm:flex-none bg-zinc-800 hover:bg-zinc-700 border border-mindustry-border hover:border-mindustry-accent text-zinc-100 font-medium px-4 py-2.5 rounded-lg text-sm transition"
+      >
+        Importer
+      </button>
+      <button
+        id="copyBtn"
+        class="flex-1 sm:flex-none bg-mindustry-accent hover:bg-mindustry-accentHover text-zinc-950 font-bold px-5 py-2.5 rounded-lg text-sm shadow transition"
+      >
+        Copier pour Mindustry
+      </button>
+    </div>
+  </footer>
+
+  <!-- Conteneur de notifications (remplace alert()) -->
+  <div id="toast" class="fixed bottom-20 right-5 bg-zinc-900 border border-mindustry-accent text-zinc-100 px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium opacity-0 pointer-events-none transition-opacity duration-200 z-50"></div>
+
+  <script>
+    /**
+     * Éditeur de Schémas Mindustry (.msch)
+     * Encode et décode le format binaire officiel (en-tête "msch" + version 1 + flux Zlib via Pako + Base64).
+     * Charge les sprites officiels depuis Anuken/Mindustry (GitHub/jsDelivr) et gère la configuration des items.
+     */
+
+    const GRID_SIZE = 20;
+
+    // Bases CDN pour charger les vrais sprites officiels de Mindustry (avec repli GitHub Raw)
+    const SPRITE_BASES = [
+      'https://cdn.jsdelivr.net/gh/Anuken/Mindustry@master/core/assets-raw/sprites/',
+      'https://raw.githubusercontent.com/Anuken/Mindustry/master/core/assets-raw/sprites/'
+    ];
+
+    // Ressources officielles Mindustry avec leur ID binaire exact (ContentType.item)
+    const ITEMS = [
+      { id: null, key: 'none', name: 'Aucun (Neutre)', color: '#3f3f46', sprite: null },
+      { id: 0, key: 'copper', name: 'Cuivre', color: '#d99d73', sprite: 'items/item-copper.png' },
+      { id: 1, key: 'lead', name: 'Plomb', color: '#8c7fa9', sprite: 'items/item-lead.png' },
+      { id: 2, key: 'metaglass', name: 'Verre (Metaglass)', color: '#ebeef5', sprite: 'items/item-metaglass.png' },
+      { id: 3, key: 'graphite', name: 'Graphite', color: '#b2c6d2', sprite: 'items/item-graphite.png' },
+      { id: 4, key: 'sand', name: 'Sable', color: '#f7cba4', sprite: 'items/item-sand.png' },
+      { id: 5, key: 'coal', name: 'Charbon', color: '#272727', sprite: 'items/item-coal.png' },
+      { id: 6, key: 'titanium', name: 'Titane', color: '#8da1e3', sprite: 'items/item-titanium.png' },
+      { id: 7, key: 'thorium', name: 'Thorium', color: '#f9a3c7', sprite: 'items/item-thorium.png' },
+      { id: 8, key: 'scrap', name: 'Ferraille', color: '#777777', sprite: 'items/item-scrap.png' },
+      { id: 9, key: 'silicon', name: 'Silicium', color: '#53565c', sprite: 'items/item-silicon.png' },
+      { id: 10, key: 'plastanium', name: 'Plastanium', color: '#cbd97f', sprite: 'items/item-plastanium.png' }
+    ];
+
+    // Catalogue des blocs officiels Mindustry + chemins vers leurs sprites
+    const BLOCKS = [
+      // Transport
+      { id: 'conveyor', name: 'Convoyeur Cuivre', short: 'CONV', size: 1, color: '#d4a373', directional: true, category: 'Transport', sprites: ['blocks/distribution/conveyors/conveyor-0-0.png', 'blocks/distribution/conveyor-0-0.png', 'blocks/distribution/conveyor.png'] },
+      { id: 'titanium-conveyor', name: 'Convoyeur Titane', short: 'T-CV', size: 1, color: '#7fa1c3', directional: true, category: 'Transport', sprites: ['blocks/distribution/conveyors/titanium-conveyor-0-0.png', 'blocks/distribution/titanium-conveyor-0-0.png', 'blocks/distribution/titanium-conveyor.png'] },
+      { id: 'router', name: 'Routeur', short: 'ROUT', size: 1, color: '#6c757d', directional: false, category: 'Transport', sprites: ['blocks/distribution/router.png'] },
+      { id: 'distributor', name: 'Distributeur', short: 'DIST', size: 2, color: '#5c646d', directional: false, category: 'Transport', sprites: ['blocks/distribution/distributor.png'] },
+      { id: 'junction', name: 'Jonction', short: 'JUNC', size: 1, color: '#495057', directional: false, category: 'Transport', sprites: ['blocks/distribution/junction.png'] },
+      { id: 'bridge-conveyor', name: 'Pont Convoyeur', short: 'PONT', size: 1, color: '#adb5bd', directional: true, category: 'Transport', sprites: ['blocks/distribution/bridge-conveyor.png'] },
+      { id: 'sorter', name: 'Trieur', short: 'TRI', size: 1, color: '#8d99ae', directional: false, configurable: true, category: 'Transport', sprites: ['blocks/distribution/sorter.png'] },
+      { id: 'inverted-sorter', name: 'Trieur Inversé', short: 'TRI-I', size: 1, color: '#6d7a8f', directional: false, configurable: true, category: 'Transport', sprites: ['blocks/distribution/inverted-sorter.png'] },
+      { id: 'overflow-gate', name: 'Porte Trop-plein', short: 'OVER', size: 1, color: '#747d8c', directional: false, category: 'Transport', sprites: ['blocks/distribution/overflow-gate.png'] },
+      { id: 'underflow-gate', name: 'Porte Sous-plein', short: 'UNDR', size: 1, color: '#57606f', directional: false, category: 'Transport', sprites: ['blocks/distribution/underflow-gate.png'] },
+      { id: 'unloader', name: 'Déchargeur', short: 'DECH', size: 1, color: '#e07a5f', directional: false, configurable: true, category: 'Transport', sprites: ['blocks/storage/unloader.png', 'blocks/distribution/unloader.png'] },
+      // Usines
+      { id: 'kiln', name: 'Four à Verre', short: 'VERRE', size: 2, color: '#c97b63', directional: false, category: 'Usines', sprites: ['blocks/production/kiln.png'] },
+      { id: 'silicon-smelter', name: 'Fonderie Silicium', short: 'SILIC', size: 2, color: '#4a4e69', directional: false, category: 'Usines', sprites: ['blocks/production/silicon-smelter.png'] },
+      { id: 'graphite-press', name: 'Presse Graphite', short: 'GRAPH', size: 2, color: '#5c6b73', directional: false, category: 'Usines', sprites: ['blocks/production/graphite-press.png'] },
+      { id: 'pulverizer', name: 'Pulvérisateur', short: 'PULV', size: 1, color: '#f2cc8f', directional: false, category: 'Usines', sprites: ['blocks/production/pulverizer.png'] },
+      // Forage & Énergie
+      { id: 'mechanical-drill', name: 'Foreuse Méca.', short: 'FOR-M', size: 2, color: '#b5838d', directional: false, category: 'Forage', sprites: ['blocks/drills/mechanical-drill.png'] },
+      { id: 'pneumatic-drill', name: 'Foreuse Pneu.', short: 'FOR-P', size: 2, color: '#7b6d8d', directional: false, category: 'Forage', sprites: ['blocks/drills/pneumatic-drill.png'] },
+      { id: 'power-node', name: 'Nœud Énergie', short: 'ELEC', size: 1, color: '#ffd166', directional: false, category: 'Énergie', sprites: ['blocks/power/power-node.png'] },
+      { id: 'combustion-generator', name: 'Gén. Charbon', short: 'GEN', size: 1, color: '#e63946', directional: false, category: 'Énergie', sprites: ['blocks/power/combustion-generator.png'] }
+    ];
+
+    const ROT_SYMBOLS = ['→', '↑', '←', '↓'];
+
+    // Cache des sprites chargés (Image HTML)
+    const blockSpriteCache = new Map();
+    const itemSpriteCache = new Map();
+
+    // État de l'application
+    let selectedBlock = BLOCKS[0];
+    let selectedItem = ITEMS.find(it => it.key === 'sand'); // Sable par défaut
+    let rotation = 0; // 0: droite, 1: haut, 2: gauche, 3: bas
+    let toolMode = 'place'; // 'place', 'config' ou 'erase'
+    let placed = []; // Liste d'objets { block, x, y, rot, config } (config = item.id ou null)
+    let historyStack = [];
+    let hoverCell = null;
+    let isPointerDown = false;
+    let activeButton = 0;
+    let cellPx = 32;
+
+    // Éléments DOM
+    const canvas = document.getElementById('gridCanvas');
+    const ctx = canvas.getContext('2d');
+    const canvasWrapper = document.getElementById('canvasWrapper');
+    const paletteList = document.getElementById('paletteList');
+    const itemPickerGrid = document.getElementById('itemPickerGrid');
+    const selectedItemNameEl = document.getElementById('selectedItemName');
+    const spriteStatusEl = document.getElementById('spriteStatus');
+    const outputEl = document.getElementById('output');
+    const schemNameEl = document.getElementById('schemName');
+    const rotLabelEl = document.getElementById('rotLabel');
+    const blockCountEl = document.getElementById('blockCount');
+    const cursorCoordsEl = document.getElementById('cursorCoords');
+    const toastEl = document.getElementById('toast');
+    const toolPlaceBtn = document.getElementById('toolPlaceBtn');
+    const toolConfigBtn = document.getElementById('toolConfigBtn');
+    const toolEraseBtn = document.getElementById('toolEraseBtn');
+
+    let toastTimer = null;
+    function showToast(msg, isError = false) {
+      toastEl.textContent = msg;
+      toastEl.className = `fixed bottom-20 right-5 px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium transition-opacity duration-200 z-50 ${
+        isError
+          ? 'bg-red-950 border border-red-500 text-red-100'
+          : 'bg-zinc-900 border border-mindustry-accent text-zinc-100'
+      }`;
+      toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 2400);
+    }
+
+    // Sauvegarde dans l'historique pour Ctrl+Z
+    function pushHistory() {
+      historyStack.push(placed.map(p => ({ ...p })));
+      if (historyStack.length > 40) historyStack.shift();
+    }
+
+    function undo() {
+      if (historyStack.length === 0) {
+        showToast('Rien à annuler');
+        return;
+      }
+      placed = historyStack.pop();
+      updateStats();
+      draw();
+    }
+
+    /**
+     * Tente de charger une image en testant plusieurs chemins candidats et plusieurs CDN.
+     */
+    function loadImageWithFallbacks(relativePaths) {
+      const urls = [];
+      for (const base of SPRITE_BASES) {
+        for (const p of relativePaths) {
+          urls.push(base + p);
+        }
+      }
+      return new Promise((resolve) => {
+        let idx = 0;
+        function tryNext() {
+          if (idx >= urls.length) {
+            resolve(null);
+            return;
+          }
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => { idx++; tryNext(); };
+          img.src = urls[idx];
+        }
+        tryNext();
+      });
+    }
+
+    /**
+     * Précharge tous les sprites officiels des blocs et des ressources en arrière-plan.
+     */
+    async function preloadAllSprites() {
+      let loadedBlocks = 0;
+      const totalBlocks = BLOCKS.length;
+
+      const blockTasks = BLOCKS.map(async (b) => {
+        if (!b.sprites || b.sprites.length === 0) return;
+        const img = await loadImageWithFallbacks(b.sprites);
+        if (img) {
+          blockSpriteCache.set(b.id, img);
+          loadedBlocks++;
+          updatePaletteThumb(b.id, img.src);
+        }
+      });
+
+      const itemTasks = ITEMS.map(async (it) => {
+        if (!it.sprite) return;
+        const img = await loadImageWithFallbacks([it.sprite]);
+        if (img) {
+          itemSpriteCache.set(it.id, img);
+          updateItemThumb(it.key, img.src);
+        }
+      });
+
+      await Promise.all([...blockTasks, ...itemTasks]);
+
+      if (loadedBlocks > 0) {
+        spriteStatusEl.innerHTML = `Sprites officiels : <strong class="text-emerald-400">${loadedBlocks}/${totalBlocks}</strong>`;
+      } else {
+        spriteStatusEl.innerHTML = `Sprites : <strong class="text-amber-400">Mode hors-ligne</strong>`;
+      }
+      draw();
+    }
+
+    function updatePaletteThumb(blockId, src) {
+      const holder = document.querySelector(`.block-thumb[data-block-id="${blockId}"]`);
+      if (holder) {
+        holder.innerHTML = `<img src="${src}" alt="${blockId}" class="w-full h-full object-contain [image-rendering:pixelated]" />`;
+        holder.style.background = '#18181f';
+      }
+    }
+
+    function updateItemThumb(itemKey, src) {
+      const holder = document.querySelector(`.item-thumb[data-item-key="${itemKey}"]`);
+      if (holder) {
+        holder.innerHTML = `<img src="${src}" alt="${itemKey}" class="w-5 h-5 object-contain [image-rendering:pixelated]" />`;
+      }
+    }
+
+    // Construction du sélecteur de ressources pour Trieurs & Déchargeurs
+    function buildItemPicker() {
+      itemPickerGrid.innerHTML = '';
+      ITEMS.forEach((it) => {
+        const btn = document.createElement('button');
+        btn.title = it.name;
+        btn.dataset.itemKey = it.key;
+        const isSelected = selectedItem && selectedItem.key === it.key;
+        btn.className = `item-btn h-8 rounded-md border flex items-center justify-center transition ${
+          isSelected
+            ? 'bg-zinc-700 border-mindustry-accent ring-1 ring-mindustry-accent'
+            : 'bg-mindustry-panel border-mindustry-border hover:border-zinc-500'
+        }`;
+        btn.innerHTML = it.id === null
+          ? `<span class="text-xs text-zinc-400 font-bold">∅</span>`
+          : `<span class="item-thumb flex items-center justify-center" data-item-key="${it.key}"><span class="w-3.5 h-3.5 rounded-sm border border-white/25" style="background:${it.color}"></span></span>`;
+
+        btn.addEventListener('click', () => {
+          selectedItem = it;
+          selectedItemNameEl.textContent = it.name;
+          document.querySelectorAll('.item-btn').forEach(el => {
+            el.className = 'item-btn h-8 rounded-md border flex items-center justify-center transition bg-mindustry-panel border-mindustry-border hover:border-zinc-500';
+          });
+          btn.className = 'item-btn h-8 rounded-md border flex items-center justify-center transition bg-zinc-700 border-mindustry-accent ring-1 ring-mindustry-accent';
+        });
+        itemPickerGrid.appendChild(btn);
+      });
+    }
+
+    // Construction dynamique de la palette
+    function buildPalette() {
+      paletteList.innerHTML = '';
+      BLOCKS.forEach((b, idx) => {
+        const btn = document.createElement('button');
+        btn.dataset.id = b.id;
+        btn.className = `block-btn flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-left text-xs sm:text-sm transition ${
+          idx === 0
+            ? 'bg-zinc-800 border-mindustry-accent text-zinc-100 shadow-sm'
+            : 'bg-mindustry-bg/70 border-mindustry-border text-zinc-300 hover:border-zinc-500'
+        }`;
+        btn.innerHTML = `
+          <span class="block-thumb w-6 h-6 rounded flex-shrink-0 border border-white/15 flex items-center justify-center text-[9px] font-bold text-zinc-950 overflow-hidden p-0.5" data-block-id="${b.id}" style="background:${b.color}">
+            ${b.size}
+          </span>
+          <span class="truncate flex-1 font-medium">${b.name}</span>
+          ${b.configurable ? '<span class="text-[9px] px-1 py-0.5 rounded bg-mindustry-accent/20 text-mindustry-accent font-semibold">CFG</span>' : ''}
+          <span class="text-[10px] text-zinc-500 font-mono">${b.size}×${b.size}</span>
+        `;
+        btn.addEventListener('click', () => {
+          selectedBlock = b;
+          setToolMode('place');
+          document.querySelectorAll('.block-btn').forEach(el => {
+            el.className = 'block-btn flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-left text-xs sm:text-sm transition bg-mindustry-bg/70 border-mindustry-border text-zinc-300 hover:border-zinc-500';
+          });
+          btn.className = 'block-btn flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-left text-xs sm:text-sm transition bg-zinc-800 border-mindustry-accent text-zinc-100 shadow-sm';
+        });
+        paletteList.appendChild(btn);
+      });
+    }
+
+    function setToolMode(mode) {
+      toolMode = mode;
+      const baseInactive = 'px-2 py-1 rounded-md text-xs font-semibold bg-zinc-800 text-zinc-300 border border-mindustry-border';
+      toolPlaceBtn.className = mode === 'place' ? 'px-2 py-1 rounded-md text-xs font-semibold bg-mindustry-accent text-zinc-950' : baseInactive;
+      toolConfigBtn.className = mode === 'config' ? 'px-2 py-1 rounded-md text-xs font-semibold bg-sky-400 text-zinc-950' : baseInactive;
+      toolEraseBtn.className = mode === 'erase' ? 'px-2 py-1 rounded-md text-xs font-semibold bg-red-500 text-white' : baseInactive;
+    }
+
+    toolPlaceBtn.addEventListener('click', () => setToolMode('place'));
+    toolConfigBtn.addEventListener('click', () => setToolMode('config'));
+    toolEraseBtn.addEventListener('click', () => setToolMode('erase'));
+
+    function rotate() {
+      rotation = (rotation + 1) % 4;
+      rotLabelEl.textContent = ROT_SYMBOLS[rotation];
+      draw();
+    }
+
+    function updateStats() {
+      blockCountEl.textContent = placed.length;
+    }
+
+    // Redimensionnement adaptatif du canvas
+    function resizeCanvas() {
+      const rect = canvasWrapper.getBoundingClientRect();
+      const size = Math.max(280, Math.floor(Math.min(rect.width, rect.height || rect.width)));
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = size * dpr;
+      canvas.height = size * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cellPx = size / GRID_SIZE;
+      draw();
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+
+    // Vérifie si l'emplacement est libre sur la grille
+    function isFree(gx, gy, size) {
+      if (gx < 0 || gy < 0 || gx + size > GRID_SIZE || gy + size > GRID_SIZE) return false;
+      return !placed.some(p => {
+        return !(gx + size <= p.x || gx >= p.x + p.block.size ||
+                 gy + size <= p.y || gy >= p.y + p.block.size);
+      });
+    }
+
+    // Convertit les coordonnées écran en coordonnées grille Mindustry (Y=0 en bas)
+    function getGridCoords(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = rect.width / GRID_SIZE;
+      const scaleY = rect.height / GRID_SIZE;
+      const gx = Math.floor((clientX - rect.left) / scaleX);
+      const gy = GRID_SIZE - 1 - Math.floor((clientY - rect.top) / scaleY);
+      return { gx, gy };
+    }
+
+    function applyActionAt(gx, gy, isErase) {
+      if (gx < 0 || gy < 0 || gx >= GRID_SIZE || gy >= GRID_SIZE) return;
+      if (isErase) {
+        const before = placed.length;
+        placed = placed.filter(p => !(gx >= p.x && gx < p.x + p.block.size && gy >= p.y && gy < p.y + p.block.size));
+        if (placed.length !== before) {
+          updateStats();
+          draw();
+        }
+      } else if (toolMode === 'config') {
+        const target = placed.find(p => gx >= p.x && gx < p.x + p.block.size && gy >= p.y && gy < p.y + p.block.size);
+        if (target && target.block.configurable) {
+          target.config = selectedItem ? selectedItem.id : null;
+          draw();
+          showToast(`${target.block.name} configuré sur : ${selectedItem ? selectedItem.name : 'Aucun'}`);
+        }
+      } else {
+        // Si on clique sur un bloc configurable déjà posé avec le même type de bloc, met à jour son filtre directement
+        const existing = placed.find(p => gx >= p.x && gx < p.x + p.block.size && gy >= p.y && gy < p.y + p.block.size);
+        if (existing && existing.block.configurable && selectedBlock.configurable) {
+          existing.config = selectedItem ? selectedItem.id : null;
+          draw();
+          return;
+        }
+        if (isFree(gx, gy, selectedBlock.size)) {
+          const cfg = selectedBlock.configurable && selectedItem ? selectedItem.id : null;
+          placed.push({ block: selectedBlock, x: gx, y: gy, rot: rotation, config: cfg });
+          updateStats();
+          draw();
+        }
+      }
+    }
+
+    // Interactions souris et tactiles sur la grille
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      isPointerDown = true;
+      activeButton = e.button;
+      const isErase = activeButton === 2 || toolMode === 'erase';
+      const { gx, gy } = getGridCoords(e.clientX, e.clientY);
+      hoverCell = { gx, gy };
+      pushHistory();
+      applyActionAt(gx, gy, isErase);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const { gx, gy } = getGridCoords(e.clientX, e.clientY);
+      if (gx >= 0 && gy >= 0 && gx < GRID_SIZE && gy < GRID_SIZE) {
+        cursorCoordsEl.textContent = `${gx} , ${gy}`;
+        hoverCell = { gx, gy };
+      } else {
+        cursorCoordsEl.textContent = '-- , --';
+        hoverCell = null;
+      }
+
+      if (isPointerDown && toolMode !== 'config') {
+        const isErase = activeButton === 2 || toolMode === 'erase';
+        applyActionAt(gx, gy, isErase);
+      } else {
+        draw();
+      }
+    });
+
+    const endPointer = () => {
+      isPointerDown = false;
+    };
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('pointerleave', () => {
+      isPointerDown = false;
+      hoverCell = null;
+      cursorCoordsEl.textContent = '-- , --';
+      draw();
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Dessin d'un bloc sur le canvas (utilise les vrais sprites Mindustry si chargés, sinon repli vectoriel)
+    function drawBlock(item, isGhost = false) {
+      const s = item.block.size;
+      const px = item.x * cellPx;
+      const py = (GRID_SIZE - item.y - s) * cellPx;
+      const sizePx = s * cellPx;
+      const pad = Math.max(1, cellPx * 0.04);
+      const sprite = blockSpriteCache.get(item.block.id);
+
+      ctx.save();
+      ctx.globalAlpha = isGhost ? 0.5 : 1.0;
+      ctx.imageSmoothingEnabled = false;
+
+      if (sprite) {
+        // Rendu du vrai sprite officiel Mindustry
+        ctx.save();
+        ctx.translate(px + sizePx / 2, py + sizePx / 2);
+        if (item.block.directional) {
+          ctx.rotate(-item.rot * Math.PI / 2);
+        }
+        ctx.drawImage(sprite, -sizePx / 2, -sizePx / 2, sizePx, sizePx);
+        ctx.restore();
+
+        if (isGhost) {
+          ctx.strokeStyle = '#ffd37f';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(px + 1, py + 1, sizePx - 2, sizePx - 2);
+        }
+      } else {
+        // Repli visuel propre si le sprite n'est pas encore chargé / hors-ligne
+        ctx.fillStyle = item.block.color;
+        ctx.beginPath();
+        ctx.roundRect(px + pad, py + pad, sizePx - pad * 2, sizePx - pad * 2, Math.max(3, cellPx * 0.12));
+        ctx.fill();
+
+        ctx.strokeStyle = isGhost ? '#ffd37f' : 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = isGhost ? 2 : 1;
+        ctx.stroke();
+
+        if (item.block.directional) {
+          ctx.translate(px + sizePx / 2, py + sizePx / 2);
+          ctx.rotate(-item.rot * Math.PI / 2);
+          const r = sizePx * 0.26;
+          ctx.fillStyle = '#121216';
+          ctx.beginPath();
+          ctx.moveTo(r, 0);
+          ctx.lineTo(-r * 0.7, -r * 0.75);
+          ctx.lineTo(-r * 0.7, r * 0.75);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 ${Math.max(8, Math.floor(sizePx * 0.24))}px Inter, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.shadowColor = 'rgba(0,0,0,0.6)';
+          ctx.shadowBlur = 2;
+          ctx.fillText(item.block.short, px + sizePx / 2, py + sizePx / 2);
+        }
+      }
+
+      // Affichage de la ressource configurée au centre d'un Trieur / Trieur inversé / Déchargeur
+      if (item.block.configurable && item.config !== null && item.config !== undefined) {
+        const cfgItem = ITEMS.find(it => it.id === item.config);
+        if (cfgItem) {
+          const itemSprite = itemSpriteCache.get(cfgItem.id);
+          const centerSize = sizePx * 0.44;
+          const cx = px + (sizePx - centerSize) / 2;
+          const cy = py + (sizePx - centerSize) / 2;
+
+          // Carré de couleur de la ressource (comme en jeu sur les trieurs/déchargeurs)
+          ctx.fillStyle = cfgItem.color;
+          ctx.fillRect(cx, cy, centerSize, centerSize);
+          ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx, cy, centerSize, centerSize);
+
+          // Icône officielle de l'item par-dessus pour une lisibilité immédiate
+          if (itemSprite) {
+            const iconSize = sizePx * 0.56;
+            ctx.drawImage(itemSprite, px + (sizePx - iconSize) / 2, py + (sizePx - iconSize) / 2, iconSize, iconSize);
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // Rendu complet de la grille
+    function draw() {
+      const totalPx = GRID_SIZE * cellPx;
+      ctx.clearRect(0, 0, totalPx, totalPx);
+
+      // Lignes de grille
+      ctx.strokeStyle = '#22222a';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= GRID_SIZE; i++) {
+        const pos = Math.round(i * cellPx) + 0.5;
+        ctx.beginPath(); ctx.moveTo(pos, 0); ctx.lineTo(pos, totalPx); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, pos); ctx.lineTo(totalPx, pos); ctx.stroke();
+      }
+
+      // Blocs posés
+      placed.forEach(p => drawBlock(p, false));
+
+      // Aperçu fantôme sous le curseur
+      if (hoverCell && toolMode === 'place') {
+        const { gx, gy } = hoverCell;
+        if (gx >= 0 && gy >= 0 && gx < GRID_SIZE && gy < GRID_SIZE) {
+          if (isFree(gx, gy, selectedBlock.size)) {
+            const ghostCfg = selectedBlock.configurable && selectedItem ? selectedItem.id : null;
+            drawBlock({ block: selectedBlock, x: gx, y: gy, rot: rotation, config: ghostCfg }, true);
+          } else {
+            // Indication visuelle rouge si la case est occupée
+            const s = selectedBlock.size;
+            const px = gx * cellPx;
+            const py = (GRID_SIZE - gy - s) * cellPx;
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+            ctx.fillRect(px, py, s * cellPx, s * cellPx);
+          }
+        }
+      }
+    }
+
+    /**
+     * Encodeur binaire officiel Mindustry (.msch -> Zlib -> Base64)
+     */
+    function encodeMindustrySchematic() {
+      if (placed.length === 0) return '';
+
+      // Boîte englobante minimale
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      placed.forEach(p => {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x + p.block.size);
+        maxY = Math.max(maxY, p.y + p.block.size);
+      });
+
+      const width = maxX - minX;
+      const height = maxY - minY;
+      const name = schemNameEl.value.trim() || 'Schematic';
+
+      const uniqueIds = [...new Set(placed.map(p => p.block.id))];
+      const bytes = [];
+
+      const writeByte = b => bytes.push(b & 0xff);
+      const writeShort = s => { writeByte(s >> 8); writeByte(s); };
+      const writeInt = i => { writeByte(i >> 24); writeByte(i >> 16); writeByte(i >> 8); writeByte(i); };
+      const writeUTF = str => {
+        const encoded = new TextEncoder().encode(str);
+        writeShort(encoded.length);
+        encoded.forEach(b => writeByte(b));
+      };
+
+      // Dimensions
+      writeShort(width);
+      writeShort(height);
+
+      // Tags (nom du schéma)
+      writeByte(1);
+      writeUTF('name');
+      writeUTF(name);
+
+      // Dictionnaire de blocs
+      writeByte(uniqueIds.length);
+      uniqueIds.forEach(id => writeUTF(id));
+
+      // Tuiles
+      writeInt(placed.length);
+      placed.forEach(p => {
+        const blockIndex = uniqueIds.indexOf(p.block.id);
+        const offset = Math.floor((p.block.size - 1) / 2);
+        const rx = (p.x - minX) + offset;
+        const ry = (p.y - minY) + offset;
+
+        writeByte(blockIndex);
+        writeInt(((rx & 0xffff) << 16) | (ry & 0xffff));
+
+        // Encodage officiel de la configuration interne (Type 5 = Content, ContentType 0 = Item, Short = item.id)
+        if (p.block.configurable && p.config !== null && p.config !== undefined) {
+          writeByte(5); // Type Content
+          writeByte(0); // ContentType.item
+          writeShort(p.config);
+        } else {
+          writeByte(0); // Config null
+        }
+
+        writeByte(p.rot & 0xff);
+      });
+
+      // Compression Zlib via Pako
+      const compressed = pako.deflate(new Uint8Array(bytes));
+
+      // En-tête "msch" + version 1
+      const finalBuffer = new Uint8Array(5 + compressed.length);
+      finalBuffer.set([109, 115, 99, 104, 1], 0);
+      finalBuffer.set(compressed, 5);
+
+      let binary = '';
+      for (let i = 0; i < finalBuffer.length; i++) {
+        binary += String.fromCharCode(finalBuffer[i]);
+      }
+      return btoa(binary);
+    }
+
+    /**
+     * Décodeur binaire Mindustry (Base64 -> Zlib -> Grille)
+     */
+    function decodeMindustrySchematic(base64Str) {
+      const cleaned = base64Str.trim();
+      if (!cleaned) throw new Error('Champ vide');
+
+      const binStr = atob(cleaned);
+      const raw = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) raw[i] = binStr.charCodeAt(i);
+
+      // Vérifie l'en-tête "msch"
+      if (raw[0] !== 109 || raw[1] !== 115 || raw[2] !== 99 || raw[3] !== 104) {
+        throw new Error('En-tête Mindustry (msch) invalide');
+      }
+
+      const data = pako.inflate(raw.slice(5));
+      let pos = 0;
+
+      const readByte = () => data[pos++];
+      const readShort = () => { const v = (data[pos] << 8) | data[pos + 1]; pos += 2; return v; };
+      const readInt = () => {
+        const v = (data[pos] << 24) | (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3];
+        pos += 4;
+        return v;
+      };
+      const readUTF = () => {
+        const len = readShort();
+        const slice = data.slice(pos, pos + len);
+        pos += len;
+        return new TextDecoder().decode(slice);
+      };
+
+      // Lit et conserve les configurations d'items lors de l'import, ignore les autres types proprement
+      const readConfig = () => {
+        const type = readByte();
+        switch (type) {
+          case 0: return null; // null
+          case 1: pos += 4; return null; // int
+          case 2: pos += 8; return null; // long
+          case 3: pos += 4; return null; // float
+          case 4: if (readByte() !== 0) readUTF(); return null; // string
+          case 5: {
+            const contentType = readByte();
+            const contentId = readShort();
+            return contentType === 0 ? contentId : null; // 0 = Item
+          }
+          case 6: { const len = readShort(); pos += len * 4; return null; } // IntSeq
+          case 7: pos += 4; return null; // Point2
+          case 8: { const len = readByte(); pos += len * 4; return null; } // Point2[]
+          case 9: pos += 3; return null; // TechNode
+          case 10: pos += 1; return null; // boolean
+          case 11: pos += 8; return null; // double
+          case 12: pos += 4; return null; // Building pos
+          case 13: pos += 2; return null; // LAccess
+          case 14: { const len = readInt(); pos += len; return null; } // byte[]
+          case 15: pos += 1; return null; // UnitCommand
+          default: throw new Error(`Type de configuration inconnu (${type})`);
+        }
+      };
+
+      const width = readShort();
+      const height = readShort();
+      const tagsCount = readByte();
+      let importedName = 'Schéma Importé';
+      for (let i = 0; i < tagsCount; i++) {
+        const k = readUTF();
+        const v = readUTF();
+        if (k === 'name') importedName = v;
+      }
+
+      const blockCount = readByte();
+      const dict = [];
+      for (let i = 0; i < blockCount; i++) dict.push(readUTF());
+
+      const tileCount = readInt();
+      const offsetX = Math.max(0, Math.floor((GRID_SIZE - width) / 2));
+      const offsetY = Math.max(0, Math.floor((GRID_SIZE - height) / 2));
+
+      const newPlaced = [];
+      for (let i = 0; i < tileCount; i++) {
+        const bIdx = readByte();
+        const packed = readInt();
+        const rx = (packed >>> 16) & 0xffff;
+        const ry = packed & 0xffff;
+        const cfg = readConfig();
+        const rot = readByte();
+
+        const blockId = dict[bIdx];
+        let blockDef = BLOCKS.find(b => b.id === blockId);
+        if (!blockDef) {
+          // Bloc non présent dans la palette -> bloc générique 1x1
+          blockDef = { id: blockId, name: blockId, short: blockId.slice(0, 4).toUpperCase(), size: 1, color: '#64748b', directional: false };
+        }
+
+        const off = Math.floor((blockDef.size - 1) / 2);
+        const gx = rx - off + offsetX;
+        const gy = ry - off + offsetY;
+        if (gx >= 0 && gy >= 0 && gx + blockDef.size <= GRID_SIZE && gy + blockDef.size <= GRID_SIZE) {
+          newPlaced.push({ block: blockDef, x: gx, y: gy, rot, config: cfg });
+        }
+      }
+
+      pushHistory();
+      placed = newPlaced;
+      schemNameEl.value = importedName;
+      updateStats();
+      draw();
+    }
+
+    /**
+     * Charge un modèle optimisé de 3 Fours à Verre avec entrées séparées (Sable à gauche, Plomb à droite, Sortie en haut/gauche)
+     */
+    function loadKilnPreset() {
+      pushHistory();
+      placed = [];
+      schemNameEl.value = 'Fours à Verre Propres';
+
+      const find = id => BLOCKS.find(b => b.id === id);
+      const add = (id, x, y, rot = 0) => placed.push({ block: find(id), x, y, rot });
+
+      // 3 Fours à Verre alignés verticalement (x=9..10)
+      add('kiln', 9, 6, 0);
+      add('kiln', 9, 8, 0);
+      add('kiln', 9, 10, 0);
+
+      // Entrée SABLE à droite (colonne x=11, routeurs + convoyeur d'entrée)
+      for (let y = 6; y <= 11; y++) {
+        add('router', 11, y, 0);
+      }
+      add('titanium-conveyor', 12, 6, 2);
+      add('titanium-conveyor', 13, 6, 2);
+
+      // Entrée PLOMB à gauche (colonne x=8, routeurs + convoyeur d'entrée)
+      for (let y = 6; y <= 11; y++) {
+        add('router', 8, y, 0);
+      }
+      add('titanium-conveyor', 7, 6, 0);
+      add('titanium-conveyor', 6, 6, 0);
+
+      // Sortie VERRE vers le haut depuis le four supérieur
+      add('titanium-conveyor', 9, 12, 1);
+      add('titanium-conveyor', 9, 13, 1);
+      add('titanium-conveyor', 10, 12, 1);
+      add('titanium-conveyor', 10, 13, 1);
+
+      // Nœud énergétique
+      add('power-node', 12, 9, 0);
+
+      updateStats();
+      draw();
+      outputEl.value = encodeMindustrySchematic();
+      showToast('Modèle Fours à Verre chargé et encodé !');
+    }
+
+    // Événements boutons
+    document.getElementById('rotateBtn').addEventListener('click', rotate);
+    document.getElementById('undoBtn').addEventListener('click', undo);
+    document.getElementById('presetBtn').addEventListener('click', loadKilnPreset);
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      if (placed.length === 0) return;
+      pushHistory();
+      placed = [];
+      outputEl.value = '';
+      updateStats();
+      draw();
+      showToast('Grille effacée');
+    });
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      try {
+        const code = encodeMindustrySchematic();
+        if (!code) {
+          showToast('Placez au moins un bloc sur la grille !', true);
+          return;
+        }
+        outputEl.value = code;
+        showToast('Code bXNjaA... généré avec succès !');
+      } catch (err) {
+        showToast('Erreur d\'encodage : ' + err.message, true);
+      }
+    });
+
+    document.getElementById('importBtn').addEventListener('click', () => {
+      try {
+        decodeMindustrySchematic(outputEl.value);
+        showToast('Schéma importé sur la grille !');
+      } catch (err) {
+        showToast('Impossible d\'importer : ' + err.message, true);
+      }
+    });
+
+    document.getElementById('copyBtn').addEventListener('click', () => {
+      try {
+        if (!outputEl.value) outputEl.value = encodeMindustrySchematic();
+        if (!outputEl.value) {
+          showToast('Aucun schéma à copier', true);
+          return;
+        }
+        outputEl.select();
+        outputEl.setSelectionRange(0, 99999);
+        document.execCommand('copy');
+        showToast('Code copié ! Collez-le dans Mindustry (T → Importer)');
+      } catch (err) {
+        showToast('Échec de la copie automatique, copiez manuellement le champ.', true);
+      }
+    });
+
+    // Raccourcis clavier
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement.tagName === 'INPUT') return;
+      if (e.key.toLowerCase() === 'r') rotate();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undo();
+      }
+    });
+
+    // Initialisation au chargement
+    window.addEventListener('load', () => {
+      buildItemPicker();
+      buildPalette();
+      resizeCanvas();
+      updateStats();
+      preloadAllSprites();
+    });
+  </script>
+</body>
+</html>
